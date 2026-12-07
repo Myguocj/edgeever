@@ -12,7 +12,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
-      - name: Verify health, openapi and login
+      - name: Verify health, openapi and admin login
         env:
           ADMIN_PASSWORD: ${{ secrets.EDGE_EVER_AUTH_PASSWORD }}
         run: |
@@ -23,14 +23,14 @@ jobs:
 
           echo "===== 2. /api/openapi.json ====="
           curl -sS --max-time 30 -w "HTTP_CODE:%{http_code}\n" "$BASE/api/openapi.json" -o /tmp/openapi.json
-          python3 -c "import json; d=json.load(open('/tmp/openapi.json')); print('openapi:',d.get('openapi')); print('ok:',d.get('ok')); print('title:',(d.get('info') or {}).get('title')); print('path_count:',len(d.get('paths',{}))); print('auth_paths:',[p for p in d.get('paths',{}) if 'auth' in p.lower()][:12])"
+          head -c 500 /tmp/openapi.json; echo
+          python3 -c "import json; d=json.load(open('/tmp/openapi.json')); print('top_keys:',list(d.keys())); print('ok:',d.get('ok'))"
 
-          echo "===== 3. admin login ====="
-          for P in /api/auth/login /api/auth/session /api/login; do
-            echo "--- POST $P ---"
-            CODE=$(curl -sS --max-time 30 -o /tmp/login.json -w "%{http_code}" -X POST "$BASE$P" -H "Content-Type: application/json" -d "{\"username\":\"admin\",\"password\":\"$ADMIN_PASSWORD\"}" || echo ERR)
-            echo "HTTP_CODE:$CODE"
-            head -c 400 /tmp/login.json 2>/dev/null
-            echo
-            if [ "$CODE" = "200" ]; then echo "LOGIN_OK at $P"; break; fi
-          done
+          echo "===== 3. admin login /api/v1/auth/login ====="
+          curl -sS --max-time 30 -c /tmp/cookies.txt -o /tmp/login.json -w "HTTP_CODE:%{http_code}\n" -X POST "$BASE/api/v1/auth/login" -H "Content-Type: application/json" -d "{\"username\":\"admin\",\"password\":\"$ADMIN_PASSWORD\"}"
+          head -c 500 /tmp/login.json; echo
+          echo "cookies:"; grep -o -E "[a-zA-Z0-9_-]+_session" /tmp/cookies.txt 2>/dev/null | head -3
+
+          echo "===== 4. authenticated session ====="
+          curl -sS --max-time 30 -b /tmp/cookies.txt -o /tmp/session.json -w "HTTP_CODE:%{http_code}\n" "$BASE/api/v1/auth/session"
+          head -c 400 /tmp/session.json; echo
