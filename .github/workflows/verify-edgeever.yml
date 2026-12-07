@@ -1,0 +1,48 @@
+name: Verify EdgeEver deployment
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    name: Verify live endpoints
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Verify health, openapi and login
+        env:
+          ADMIN_PASSWORD: ${{ secrets.EDGE_EVER_AUTH_PASSWORD }}
+        run: |
+          set -euo pipefail
+          BASE="https://edgeever.599516462gcj.workers.dev"
+
+          echo "===== 1. /api/health ====="
+          curl -sS --max-time 30 -w "\nHTTP_CODE:%{http_code}\n" "$BASE/api/health"
+
+          echo "===== 2. /api/openapi.json ====="
+          curl -sS --max-time 30 -w "\nHTTP_CODE:%{http_code}\n" "$BASE/api/openapi.json" -o /tmp/openapi.json
+          python3 -c "
+import json
+d=json.load(open('/tmp/openapi.json'))
+print('openapi:', d.get('openapi'))
+print('title:', d.get('info',{}).get('title'))
+print('ok flag:', d.get('ok'))
+paths=list(d.get('paths',{}).keys())
+print('path count:', len(paths))
+auth=[p for p in paths if 'auth' in p.lower() and ('login' in p.lower() or 'session' in p.lower())]
+print('auth paths:', auth[:10])
+"
+
+          echo "===== 3. 管理员登录 ====="
+          for P in "/api/auth/login" "/api/auth/session" "/api/login" "/api/auth/signin"; do
+            echo "--- try $P ---"
+            CODE=$(curl -sS --max-time 30 -o /tmp/login.json -w "%{http_code}" -X POST "$BASE$P" \
+              -H "Content-Type: application/json" \
+              -d "{\"username\":\"admin\",\"password\":\"$ADMIN_PASSWORD\"}" || echo "ERR")
+            echo "HTTP_CODE:$CODE"
+            head -c 300 /tmp/login.json 2>/dev/null; echo
+            if [ "$CODE" = "200" ]; then echo "LOGIN_OK at $P"; break; fi
+          done
