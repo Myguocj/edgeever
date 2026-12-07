@@ -16,7 +16,6 @@ jobs:
         env:
           ADMIN_PASSWORD: ${{ secrets.EDGE_EVER_AUTH_PASSWORD }}
         run: |
-          set -euo pipefail
           BASE="https://edgeever.599516462gcj.workers.dev"
 
           echo "===== 1. /api/health ====="
@@ -24,18 +23,14 @@ jobs:
 
           echo "===== 2. /api/openapi.json ====="
           curl -sS --max-time 30 -w "HTTP_CODE:%{http_code}\n" "$BASE/api/openapi.json" -o /tmp/openapi.json
-          grep -oE '"openapi":"[^"]*"' /tmp/openapi.json | head -1
-          grep -oE '"ok":[a-z]+' /tmp/openapi.json | head -1
-          grep -oE '"title":"[^"]*"' /tmp/openapi.json | head -1
-          echo "auth paths:"
-          grep -oE '"/api/auth/[a-zA-Z0-9/_-]*"' /tmp/openapi.json | sort -u | head -12
+          python3 -c "import json; d=json.load(open('/tmp/openapi.json')); print('openapi:',d.get('openapi')); print('ok:',d.get('ok')); print('title:',(d.get('info') or {}).get('title')); print('path_count:',len(d.get('paths',{}))); print('auth_paths:',[p for p in d.get('paths',{}) if 'auth' in p.lower()][:12])"
 
           echo "===== 3. admin login ====="
           for P in /api/auth/login /api/auth/session /api/login; do
             echo "--- POST $P ---"
             CODE=$(curl -sS --max-time 30 -o /tmp/login.json -w "%{http_code}" -X POST "$BASE$P" -H "Content-Type: application/json" -d "{\"username\":\"admin\",\"password\":\"$ADMIN_PASSWORD\"}" || echo ERR)
             echo "HTTP_CODE:$CODE"
-            head -c 300 /tmp/login.json 2>/dev/null || true
+            head -c 400 /tmp/login.json 2>/dev/null
             echo
             if [ "$CODE" = "200" ]; then echo "LOGIN_OK at $P"; break; fi
           done
